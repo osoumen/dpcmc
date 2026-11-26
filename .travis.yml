@@ -77,5 +77,5 @@ before_install:
   - eval "${MATRIX_EVAL}"
 
 script:
-  - cmake -H. -Bbuild
+  - cmake -H. -Bbuild -DDPCMC_BUILD_GUI=OFF
   - cmake --build build

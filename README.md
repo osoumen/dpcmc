@@ -83,15 +83,41 @@ DOSプロンプトまたは、ターミナルから以下のように実行し�
 * -f
     * dmcファイルをwavファイルに変換する動作モードになります。
 
-# ビルド方法
-cmake(3.1以降)が必要です。
+# GUI版 (dpcmc-gui)
+コマンドライン版と同じ変換処理を、波形を見ながら調整できるGUIアプリです。macOS と Windows で動作します。
 
-    mkdir build
-    cmake -DCMAKE_BUILD_TYPE=Release ..
-    make
+* WAV/AIFFファイルをウィンドウにドロップするか、Open... で開きます。
+* パラメータ(-g, -i, -c, -w, -r, -n, -d, -s, -l に対応)を変更すると、すぐに変換し直して波形を更新します。
+* 入力波形、中心位置の補正された波形(-p相当)、変換後の波形(-o相当)、エンベロープ(-e相当)を重ねて表示できます。
+    * ドラッグでスクロール、ホイールでズーム、ダブルクリックで全体表示します。
+    * クリックした位置から再生します。
+* Play output / Play input で変換後と変換前の音を聴き比べられます。(Space / Shift+Space)
+    * NES output filter をオンにすると、実機の出力段に近いフィルタ(90Hz/440Hz ハイパス、14kHz ローパス)を掛けて再生します。
+    * 再生中にパラメータを変更すると、再生中の音も更新されます。
+* サイズ、初期値、最大値、$4010/$4011/$4013 に設定する値を表示します。4081バイトを超える場合は赤で表示されます。
+* Save .dmc... で、表示中の結果をdmcファイルとして保存します。同じパラメータのコマンドライン版と同一の内容になります。
+* 現在のパラメータに対応するコマンドラインを表示し、コピーできます。
+
+# ビルド方法
+cmake(3.18以降)と、C++14に対応したコンパイラが必要です。
+
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --config Release
+
+* コマンドライン版は build/dpcmc (Windowsは build/Release/dpcmc.exe) に作られます。
+* GUI版は build/gui/dpcmc-gui.app (Windowsは build/gui/Release/dpcmc-gui.exe) に作られます。
+* GUI版が使用するライブラリ (GLFW, Dear ImGui, ImPlot, miniaudio, Native File Dialog Extended) は、cmake の実行時にGitHubからダウンロードされます。
+* コマンドライン版だけをビルドする場合は `-DDPCMC_BUILD_GUI=OFF` を指定してください。この場合はダウンロードは行われません。
 
 ## 以下のソフトウェアを利用しています
 * The Synthesis ToolKit in C++ (STK)
     * https://ccrma.stanford.edu/software/stk/)
 * 汎用 FFT (高速 フーリエ/コサイン/サイン 変換) パッケージ
     * http://www.kurims.kyoto-u.ac.jp/~ooura/fft-j.html
+
+GUI版では、さらに以下を利用しています。
+* GLFW (https://www.glfw.org/)
+* Dear ImGui (https://github.com/ocornut/imgui)
+* ImPlot (https://github.com/epezent/implot)
+* miniaudio (https://miniaud.io/)
+* Native File Dialog Extended (https://github.com/btzy/nativefiledialog-extended)

@@ -38,7 +38,8 @@ after_build:
   - set package_name=dpcmc-%my_version%-%arch%
   - mkdir lib
   - copy "build\%config%\dpcmc.exe" bin\win32\dpcmc.exe
-  - 7z a %package_name%.zip README.md LICENSE bin fft stk main.cpp CMakeLists.txt
+  - copy "build\gui\%config%\dpcmc-gui.exe" bin\win32\dpcmc-gui.exe
+  - 7z a %package_name%.zip README.md LICENSE bin fft stk gui main.cpp dpcm_core.cpp dpcm_core.h CMakeLists.txt
 
 artifacts:
   - path: $(package_name).zip
