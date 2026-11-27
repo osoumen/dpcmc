@@ -37,16 +37,24 @@ const ImVec4 kColorOutput(0.30f, 0.66f, 1.00f, 1.0f);
 const ImVec4 kColorEnvelope(0.40f, 0.85f, 0.40f, 1.0f);
 const ImVec4 kColorWarning(1.00f, 0.45f, 0.35f, 1.0f);
 
+const ImVec4 kColorRange(1.00f, 0.85f, 0.30f, 1.0f);
+
 // 0.01刻みに丸める (CLIに渡す文字列と同じ値にするため)
 double roundTo100th(double v)
 {
 	return std::round(v * 100.0) / 100.0;
 }
 
-std::string formatNumber(double v)
+// 0.001秒刻みに丸める
+double roundToMillisecond(double v)
+{
+	return std::round(v * 1000.0) / 1000.0;
+}
+
+std::string formatNumber(double v, int decimals = 2)
 {
 	char buf[32];
-	std::snprintf(buf, sizeof(buf), "%.2f", v);
+	std::snprintf(buf, sizeof(buf), "%.*f", decimals, v);
 	std::string s(buf);
 	while (!s.empty() && s.back() == '0') s.pop_back();
 	if (!s.empty() && s.back() == '.') s.pop_back();
@@ -72,7 +80,9 @@ bool paramsEqual(const dpcmc::Params &a, const dpcmc::Params &b)
 		a.noResampling == b.noResampling &&
 		a.ditherMode == b.ditherMode &&
 		a.noiseShapeMode == b.noiseShapeMode &&
-		a.linearityCorrection == b.linearityCorrection;
+		a.linearityCorrection == b.linearityCorrection &&
+		a.startSeconds == b.startSeconds &&
+		a.endSeconds == b.endSeconds;
 }
 
 void helpMarker(const char *text)
@@ -122,6 +132,9 @@ void App::openFile(const std::string &path)
 		return;
 	}
 	stopPlayback();
+	// 範囲指定はファイルごとにリセットする
+	mParams.startSeconds = 0;
+	mParams.endSeconds = -1;
 	mInputPath = path;
 	mAudio = audio;
 	++mSourceId;
@@ -140,6 +153,44 @@ void App::openFile(const std::string &path)
 bool App::resultMatchesParams() const
 {
 	return mResult && mResult->sourceId == mSourceId && paramsEqual(mResult->params, mParams);
+}
+
+bool App::canSave() const
+{
+	return resultMatchesParams() && !mResult->convert.dpcm.empty();
+}
+
+double App::fullDuration() const
+{
+	if (!mAudio) {
+		return 0;
+	}
+	if (mResult && mResult->sourceId == mSourceId) {
+		return mResult->fullInputDisplay.size() / mResult->convert.sampleRate;
+	}
+	if (mParams.noResampling) {
+		return mAudio->frames() / dpcmc::sampleRateValue(mParams.sampleRateIndex);
+	}
+	return mAudio->frames() / mAudio->sampleRate;
+}
+
+double App::rangeEnd() const
+{
+	return mParams.endSeconds < 0 ? fullDuration() : mParams.endSeconds;
+}
+
+void App::setRange(double start, double end)
+{
+	const double full = fullDuration();
+	const double minLength = 0.001;
+	start = roundToMillisecond(std::max(0.0, std::min(start, full - minLength)));
+	end = roundToMillisecond(std::min(end, full));
+	if (end < start + minLength) {
+		end = start + minLength;
+	}
+	mParams.startSeconds = start;
+	// ファイルの最後まで選んだ場合は終了位置を指定しない
+	mParams.endSeconds = (end >= full - 0.0005) ? -1 : end;
 }
 
 void App::updateResult()
@@ -192,7 +243,9 @@ void App::startPlayback(PlaySource source)
 	}
 	auto buffer = (source == kPlayOutput) ? mOutputPlayBuffer : mInputPlayBuffer;
 	const double rate = mResult->convert.sampleRate;
-	size_t start = static_cast<size_t>(std::max(0.0, mCursorSeconds) * rate);
+	// 再生開始位置が変換範囲外の場合は範囲の先頭から再生する
+	double offset = mCursorSeconds - mResult->offsetSeconds;
+	size_t start = static_cast<size_t>(std::max(0.0, offset) * rate);
 	mPlayer.setLoop(mLoop);
 	mPlayer.setVolume(mVolume);
 	if (mPlayer.play(buffer, rate, start)) {
@@ -224,6 +277,8 @@ std::string App::commandLine() const
 	if (mParams.ditherMode != def.ditherMode) cmd += " -d" + std::to_string(mParams.ditherMode);
 	if (mParams.noiseShapeMode != def.noiseShapeMode) cmd += " -s" + std::to_string(mParams.noiseShapeMode);
 	if (!mParams.linearityCorrection) cmd += " -l";
+	if (mParams.startSeconds > 0) cmd += " -b" + formatNumber(mParams.startSeconds, 3);
+	if (mParams.endSeconds >= 0) cmd += " -t" + formatNumber(mParams.endSeconds, 3);
 	std::string name = mInputPath.empty() ? std::string("input.wav") : dpcmc::fileNameDeletingDirectory(mInputPath);
 	cmd += " \"" + name + "\"";
 	return cmd;
@@ -249,7 +304,7 @@ void App::openFileDialog()
 
 void App::saveDmcDialog()
 {
-	if (!resultMatchesParams() || mWorker.busy()) {
+	if (!canSave() || mWorker.busy()) {
 		return;
 	}
 	const dpcmc::ConvertResult &conv = mResult->convert;
@@ -267,6 +322,44 @@ void App::saveDmcDialog()
 		NFD_FreePathU8(outPath);
 		if (dpcmc::writeDmcFile(path, conv.dpcm, &error)) {
 			mStatus = "Saved " + path + " (" + std::to_string(conv.dpcm.size()) + " bytes)";
+			mStatusIsError = false;
+		}
+		else {
+			mStatus = error;
+			mStatusIsError = true;
+		}
+	}
+	else if (res == NFD_ERROR) {
+		mStatus = std::string("File dialog error: ") + NFD_GetError();
+		mStatusIsError = true;
+	}
+}
+
+void App::exportWavDialog()
+{
+	if (!canSave() || mWorker.busy() || !mOutputPlayBuffer) {
+		return;
+	}
+	const dpcmc::ConvertResult &conv = mResult->convert;
+	std::string defaultName = dpcmc::fileNameDeletingExt(dpcmc::fileNameDeletingDirectory(mInputPath)) + "_dpcm.wav";
+	std::string dir = directoryOf(mInputPath);
+	nfdu8filteritem_t filters[] = {
+		{ "WAV audio", "wav" },
+	};
+	nfdu8char_t *outPath = nullptr;
+	nfdresult_t res = NFD_SaveDialogU8(&outPath, filters, 1,
+									   dir.empty() ? nullptr : dir.c_str(), defaultName.c_str());
+	if (res == NFD_OKAY) {
+		std::string path(outPath);
+		NFD_FreePathU8(outPath);
+		// 再生しているものと同じ波形 (NES output filter の設定を反映) を書き出す
+		std::vector<double> samples(mOutputPlayBuffer->begin(), mOutputPlayBuffer->end());
+		for (auto &v : samples) {
+			v = std::max(-1.0, std::min(1.0, v));
+		}
+		std::string error;
+		if (dpcmc::writeWavFile(path, samples, conv.sampleRate, &error)) {
+			mStatus = "Exported " + path + (mNesFilter ? " (NES output filter applied)" : " (no filter)");
 			mStatusIsError = false;
 		}
 		else {
@@ -308,6 +401,7 @@ void App::frame()
 	if (io.KeyCtrl || io.KeySuper) {
 		if (ImGui::IsKeyPressed(ImGuiKey_O, false)) openFileDialog();
 		if (ImGui::IsKeyPressed(ImGuiKey_S, false)) saveDmcDialog();
+		if (ImGui::IsKeyPressed(ImGuiKey_E, false)) exportWavDialog();
 	}
 
 	const ImGuiViewport *viewport = ImGui::GetMainViewport();
@@ -345,16 +439,21 @@ void App::drawMenuBar()
 #ifdef __APPLE__
 	const char *openShortcut = "Cmd+O";
 	const char *saveShortcut = "Cmd+S";
+	const char *exportShortcut = "Cmd+E";
 #else
 	const char *openShortcut = "Ctrl+O";
 	const char *saveShortcut = "Ctrl+S";
+	const char *exportShortcut = "Ctrl+E";
 #endif
 	if (ImGui::BeginMenu("File")) {
 		if (ImGui::MenuItem("Open...", openShortcut)) {
 			openFileDialog();
 		}
-		if (ImGui::MenuItem("Save .dmc...", saveShortcut, false, resultMatchesParams())) {
+		if (ImGui::MenuItem("Save .dmc...", saveShortcut, false, canSave())) {
 			saveDmcDialog();
+		}
+		if (ImGui::MenuItem("Export output .wav...", exportShortcut, false, canSave())) {
+			exportWavDialog();
 		}
 		ImGui::Separator();
 		if (ImGui::MenuItem("Quit")) {
@@ -373,10 +472,15 @@ void App::drawParameterPanel()
 		openFileDialog();
 	}
 	ImGui::SameLine();
-	ImGui::BeginDisabled(!resultMatchesParams());
+	ImGui::BeginDisabled(!canSave());
 	if (ImGui::Button("Save .dmc...")) {
 		saveDmcDialog();
 	}
+	ImGui::SameLine();
+	if (ImGui::Button("Export .wav...")) {
+		exportWavDialog();
+	}
+	ImGui::SetItemTooltip("Save the converted sound as a WAV file.\nThe NES output filter is applied when it is turned on.");
 	ImGui::EndDisabled();
 
 	if (mAudio) {
@@ -387,6 +491,34 @@ void App::drawParameterPanel()
 	else {
 		ImGui::TextDisabled("Drop a WAV / AIFF file here.");
 	}
+
+	// 変換範囲
+	ImGui::SeparatorText("Range");
+	ImGui::BeginDisabled(!mAudio);
+	ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.5f);
+	double start = mParams.startSeconds;
+	double end = rangeEnd();
+	if (ImGui::InputDouble("Start (-b)", &start, 0.01, 0.1, "%.3f s")) {
+		setRange(start, end);
+	}
+	if (ImGui::InputDouble("End (-t)", &end, 0.01, 0.1, "%.3f s")) {
+		setRange(mParams.startSeconds, end);
+	}
+	ImGui::PopItemWidth();
+	if (ImGui::SmallButton("Start at cursor")) {
+		setRange(mCursorSeconds, rangeEnd());
+	}
+	ImGui::SameLine();
+	if (ImGui::SmallButton("End at cursor")) {
+		setRange(mParams.startSeconds, mCursorSeconds);
+	}
+	ImGui::SameLine();
+	if (ImGui::SmallButton("Whole file")) {
+		mParams.startSeconds = 0;
+		mParams.endSeconds = -1;
+	}
+	ImGui::TextDisabled("Length %.3f s. Drag the yellow lines to change.", rangeEnd() - mParams.startSeconds);
+	ImGui::EndDisabled();
 
 	// パラメータ
 	ImGui::SeparatorText("Parameters");
@@ -454,7 +586,11 @@ void App::drawParameterPanel()
 	ImGui::PopItemWidth();
 
 	if (ImGui::Button("Reset to defaults")) {
+		// 範囲指定はそのままにする
+		double start = mParams.startSeconds, end = mParams.endSeconds;
 		mParams = dpcmc::Params();
+		mParams.startSeconds = start;
+		mParams.endSeconds = end;
 		mAutoInitialVolume = true;
 	}
 
@@ -492,6 +628,10 @@ void App::drawInfoPanel()
 	}
 	const dpcmc::ConvertResult &conv = mResult->convert;
 	const int bytes = static_cast<int>(conv.dpcm.size());
+	if (conv.srcFrames == 0) {
+		ImGui::TextColored(kColorWarning, "The range is empty.");
+		return;
+	}
 
 	if (ImGui::BeginTable("##info", 2, ImGuiTableFlags_SizingStretchProp)) {
 		auto row = [](const char *name) {
@@ -597,13 +737,21 @@ void App::drawTransport()
 		mFitRequested = true;
 	}
 	ImGui::SameLine();
-	ImGui::TextDisabled("Drag: pan  Wheel: zoom  Click: set play position  Double-click: fit");
+	ImGui::TextDisabled("Drag: pan  Wheel: zoom  Click: set play position");
 }
 
 void App::drawWaveform()
 {
 	const double rate = mResult ? mResult->convert.sampleRate : 1.0;
-	const double duration = mResult ? std::max(mResult->convert.dpcmFrames, 1) / rate : 1.0;
+	const double offset = mResult ? mResult->offsetSeconds : 0.0;
+	// 横軸は入力ファイル全体の時間。変換結果は変換範囲の開始位置から表示する
+	double duration = std::max(fullDuration(), 1e-3);
+	if (mResult) {
+		duration = std::max(duration, offset + mResult->convert.dpcmFrames / rate);
+	}
+	if (!mAudio) {
+		duration = 1.0;
+	}
 
 	if (!ImPlot::BeginPlot("##waveform", ImVec2(-1, -1), ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect)) {
 		return;
@@ -634,34 +782,66 @@ void App::drawWaveform()
 
 		if (mShowInput) {
 			ImPlot::SetNextLineStyle(kColorInput);
-			plotWaveform("Input", mResult->inputDisplay, rate, limits.X.Min, limits.X.Max, width, false);
+			plotWaveform("Input", mResult->fullInputDisplay, rate, limits.X.Min, limits.X.Max, width, false);
 		}
 		if (mShowEnvelope) {
 			ImPlot::SetNextLineStyle(kColorEnvelope);
-			plotWaveform("Envelope", conv.envelope, rate, limits.X.Min, limits.X.Max, width, false);
+			plotWaveform("Envelope", conv.envelope, rate, limits.X.Min, limits.X.Max, width, false, offset);
 		}
 		if (mShowTarget) {
 			ImPlot::SetNextLineStyle(kColorTarget);
-			plotWaveform("Center-corrected", mResult->targetDisplay, rate, limits.X.Min, limits.X.Max, width, false);
+			plotWaveform("Center-corrected", mResult->targetDisplay, rate, limits.X.Min, limits.X.Max, width, false, offset);
 		}
 		if (mShowOutput) {
 			ImPlot::SetNextLineStyle(kColorOutput);
-			plotWaveform("Output", mResult->outputDisplay, rate, limits.X.Min, limits.X.Max, width, true);
+			plotWaveform("Output", mResult->outputDisplay, rate, limits.X.Min, limits.X.Max, width, true, offset);
 		}
 
 		// パディング部分
 		if (conv.dpcmFrames > conv.srcFrames) {
-			double padStart = conv.srcFrames / rate;
+			double padStart = offset + conv.srcFrames / rate;
 			ImPlot::SetNextLineStyle(ImVec4(1, 1, 1, 0.15f));
 			ImPlot::PlotInfLines("##pad", &padStart, 1);
 		}
+	}
 
+	if (mAudio) {
+		// 変換範囲外を暗くする
+		double start = mParams.startSeconds;
+		double end = rangeEnd();
+		ImPlot::PushPlotClipRect();
+		ImDrawList *drawList = ImPlot::GetPlotDrawList();
+		const ImU32 shade = IM_COL32(0, 0, 0, 140);
+		if (start > limits.X.Min) {
+			drawList->AddRectFilled(ImPlot::PlotToPixels(limits.X.Min, limits.Y.Max),
+									ImPlot::PlotToPixels(start, limits.Y.Min), shade);
+		}
+		if (end < limits.X.Max) {
+			drawList->AddRectFilled(ImPlot::PlotToPixels(end, limits.Y.Max),
+									ImPlot::PlotToPixels(limits.X.Max, limits.Y.Min), shade);
+		}
+		ImPlot::PopPlotClipRect();
+
+		// 開始・終了位置のドラッグ
+		bool startDragged = ImPlot::DragLineX(1, &start, kColorRange, 2.0f);
+		bool endDragged = ImPlot::DragLineX(2, &end, kColorRange, 2.0f);
+		ImPlot::TagX(start, kColorRange, "Start");
+		ImPlot::TagX(end, kColorRange, "End");
+		if (startDragged) {
+			setRange(start, rangeEnd());
+		}
+		else if (endDragged) {
+			setRange(mParams.startSeconds, end);
+		}
+	}
+
+	if (mResult) {
 		// 再生開始位置と再生位置
 		double cursor = mCursorSeconds;
-		ImPlot::SetNextLineStyle(ImVec4(1.0f, 0.9f, 0.3f, 0.6f));
+		ImPlot::SetNextLineStyle(ImVec4(1.0f, 1.0f, 1.0f, 0.5f));
 		ImPlot::PlotInfLines("##cursor", &cursor, 1);
 		if (mPlayer.isPlaying() && mPlayer.sampleRate() > 0) {
-			double playhead = mPlayer.position() / mPlayer.sampleRate();
+			double playhead = offset + mPlayer.position() / mPlayer.sampleRate();
 			ImPlot::SetNextLineStyle(ImVec4(1.0f, 1.0f, 1.0f, 0.9f), 1.5f);
 			ImPlot::PlotInfLines("##playhead", &playhead, 1);
 		}

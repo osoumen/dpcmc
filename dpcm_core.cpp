@@ -562,13 +562,44 @@ std::vector<double> resample(const std::vector<double> &src, double srcRate, dou
 	return dst;
 }
 
-std::vector<double> prepareInput(const AudioData &audio, const Params &params)
+std::vector<double> prepareFullInput(const AudioData &audio, const Params &params)
 {
 	std::vector<double> mono = mixToMono(audio, params.gain);
 	if (params.noResampling) {
 		return mono;
 	}
 	return resample(mono, audio.sampleRate, sampleRateValue(params.sampleRateIndex));
+}
+
+void trimRange(size_t totalFrames, const Params &params, size_t &first, size_t &last)
+{
+	const double rate = sampleRateValue(params.sampleRateIndex);
+	auto toFrame = [totalFrames, rate](double seconds) -> size_t {
+		if (!(seconds > 0)) return 0;
+		double frame = std::floor(seconds * rate + 0.5);
+		if (frame >= static_cast<double>(totalFrames)) return totalFrames;
+		return static_cast<size_t>(frame);
+	};
+	first = toFrame(params.startSeconds);
+	last = (params.endSeconds < 0) ? totalFrames : toFrame(params.endSeconds);
+	if (last < first) {
+		last = first;
+	}
+}
+
+std::vector<double> trimInput(const std::vector<double> &fullInput, const Params &params)
+{
+	size_t first, last;
+	trimRange(fullInput.size(), params, first, last);
+	if (first == 0 && last == fullInput.size()) {
+		return fullInput;
+	}
+	return std::vector<double>(fullInput.begin() + first, fullInput.begin() + last);
+}
+
+std::vector<double> prepareInput(const AudioData &audio, const Params &params)
+{
+	return trimInput(prepareFullInput(audio, params), params);
 }
 
 ConvertResult convert(const std::vector<double> &input, const Params &params, bool computeEnvelope)
@@ -682,6 +713,8 @@ bool writeWavFile(const std::string &path, const std::vector<double> &samples, d
 			buff[i] = samples[i];
 		}
 		buff.setDataRate(sampleRate);
+		// FileWrite はヘッダのサンプリングレートに Stk::sampleRate() を使う
+		stk::Stk::setSampleRate(sampleRate);
 		stk::FileWrite outfile(path);
 		outfile.write(buff);
 	}

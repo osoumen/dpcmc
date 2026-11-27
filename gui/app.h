@@ -43,6 +43,13 @@ private:
 
 	void openFileDialog();
 	void saveDmcDialog();
+	void exportWavDialog();
+	bool canSave() const;
+
+	// 範囲指定
+	double fullDuration() const;
+	double rangeEnd() const;
+	void setRange(double start, double end);
 
 	void updateResult();
 	void rebuildPlaybackBuffers();

@@ -77,7 +77,7 @@ void ConversionWorker::run()
 	uint64_t			cachedSourceId = 0;
 	dpcmc::Params		cachedParams;
 	bool				cacheValid = false;
-	std::vector<double>	cachedInput;
+	std::vector<double>	cachedFullInput;
 
 	for (;;) {
 		dpcmc::Params params;
@@ -109,7 +109,7 @@ void ConversionWorker::run()
 			(params.noResampling || cachedParams.sampleRateIndex == params.sampleRateIndex);
 		if (!reuse) {
 			// CLI版と同じ手順で処理するので、同じパラメータなら同じ結果になる
-			cachedInput = dpcmc::prepareInput(*source, params);
+			cachedFullInput = dpcmc::prepareFullInput(*source, params);
 			cachedSourceId = sourceId;
 			cachedParams = params;
 			cacheValid = true;
@@ -118,10 +118,17 @@ void ConversionWorker::run()
 		auto result = std::make_shared<PreviewResult>();
 		result->sourceId = sourceId;
 		result->params = params;
-		result->convert = dpcmc::convert(cachedInput, params, true);
+		size_t first, last;
+		dpcmc::trimRange(cachedFullInput.size(), params, first, last);
+		result->offsetSeconds = first / dpcmc::sampleRateValue(params.sampleRateIndex);
+		result->convert = dpcmc::convert(dpcmc::trimInput(cachedFullInput, params), params, true);
 
 		const dpcmc::ConvertResult &conv = result->convert;
 		const double bias = levelToDac(params.centerBiasLevel);
+		result->fullInputDisplay.resize(cachedFullInput.size());
+		for (size_t i=0; i<cachedFullInput.size(); ++i) {
+			result->fullInputDisplay[i] = bias + cachedFullInput[i] * 0.5;
+		}
 		result->inputDisplay.resize(conv.input.size());
 		for (size_t i=0; i<conv.input.size(); ++i) {
 			// 入力振幅1.0はDPCMの64段階分(=DAC出力の約半分)に相当する

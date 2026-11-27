@@ -11,8 +11,10 @@
 #include <cmath>
 
 void plotWaveform(const char *label, const std::vector<double> &samples, double sampleRate,
-				  double xMin, double xMax, float pixelWidth, bool stairs)
+				  double xMin, double xMax, float pixelWidth, bool stairs, double xOffset)
 {
+	xMin -= xOffset;
+	xMax -= xOffset;
 	if (samples.empty() || sampleRate <= 0) {
 		// 凡例に表示させるため空のアイテムを登録する
 		double dummy = 0;
@@ -41,7 +43,7 @@ void plotWaveform(const char *label, const std::vector<double> &samples, double 
 		xs.reserve(visible);
 		ys.reserve(visible);
 		for (long long i=first; i<=last; ++i) {
-			xs.push_back(i / sampleRate);
+			xs.push_back(xOffset + i / sampleRate);
 			ys.push_back(samples[i]);
 		}
 		if (stairs) {
@@ -70,12 +72,12 @@ void plotWaveform(const char *label, const std::vector<double> &samples, double 
 		}
 		// 時間順に並べて折れ線がつながるようにする
 		if (mnPos <= mxPos) {
-			xs.push_back(mnPos / sampleRate); ys.push_back(mn);
-			xs.push_back(mxPos / sampleRate); ys.push_back(mx);
+			xs.push_back(xOffset + mnPos / sampleRate); ys.push_back(mn);
+			xs.push_back(xOffset + mxPos / sampleRate); ys.push_back(mx);
 		}
 		else {
-			xs.push_back(mxPos / sampleRate); ys.push_back(mx);
-			xs.push_back(mnPos / sampleRate); ys.push_back(mn);
+			xs.push_back(xOffset + mxPos / sampleRate); ys.push_back(mx);
+			xs.push_back(xOffset + mnPos / sampleRate); ys.push_back(mn);
 		}
 	}
 	ImPlot::PlotLine(label, xs.data(), ys.data(), static_cast<int>(xs.size()));

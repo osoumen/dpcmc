@@ -26,6 +26,8 @@ int dither_mode = 3;
 int noise_shape_mode = 3;
 int center_bias_level = 64;
 bool no_resampling = false;
+double start_seconds = 0;
+double end_seconds = -1;
 
 bool output_envelope = false;
 bool output_preprocessed = false;
@@ -47,6 +49,8 @@ static dpcmc::Params currentParams()
 	params.ditherMode = dither_mode;
 	params.noiseShapeMode = noise_shape_mode;
 	params.linearityCorrection = use_linearity_correction;
+	params.startSeconds = start_seconds;
+	params.endSeconds = end_seconds;
 	return params;
 }
 
@@ -117,6 +121,10 @@ int processInputFile(const std::string &in_file_path)
 		std::cout << "resample " << audio.sampleRate << "Hz to " << dst_rate << "Hz" << std::endl;
 	}
 	std::vector<double> input = dpcmc::prepareInput(audio, params);
+	if (input.empty()) {
+		std::cout << "the range to convert is empty." << std::endl;
+		exit(1);
+	}
 
 	// stkの動作サンプリングレートを変更する
 	stk::Stk::setSampleRate(dst_rate);
@@ -192,6 +200,14 @@ int main(int argc, char * argv[])
 				case 'n':
 					no_resampling = true;
 					break;
+				case 'b':
+					start_seconds = std::stod(&argv[i][2]);
+					if (start_seconds < 0) help_mode = true;
+					break;
+				case 't':
+					end_seconds = std::stod(&argv[i][2]);
+					if (end_seconds < 0) help_mode = true;
+					break;
 					
 				case 'd':
 					dither_mode = std::stoi(&argv[i][2]);
@@ -265,6 +281,8 @@ int main(int argc, char * argv[])
 			}
 		}
 		std::cout << "  -n         No resampling" << std::endl;
+		std::cout << "  -b[sec]    Start of the range to convert, in seconds(default:0)" << std::endl;
+		std::cout << "  -t[sec]    End of the range to convert, in seconds(default:end of file)" << std::endl;
 		std::cout << "  -d[mode]   Dither mode:" << std::endl;
 		std::cout << "                 0 : off" << std::endl;
 		std::cout << "                 1 : Rectangle" << std::endl;
@@ -300,6 +318,15 @@ int main(int argc, char * argv[])
 		}
 		std::cout << "center bias level: " << center_bias_level << std::endl;
 		std::cout << "slope weight: " << std::showpoint << shifter_weight << std::endl;
+		if (start_seconds > 0 || end_seconds >= 0) {
+			std::cout << "range: " << start_seconds << "s - ";
+			if (end_seconds >= 0) {
+				std::cout << end_seconds << "s" << std::endl;
+			}
+			else {
+				std::cout << "end" << std::endl;
+			}
+		}
 		switch (dither_mode) {
 			case 0:
 				std::cout << "dither: off" << std::endl;

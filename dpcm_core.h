@@ -43,6 +43,10 @@ struct Params {
 	int		ditherMode = kDitherHighpassTriangle;		// -d
 	int		noiseShapeMode = kNoiseShapeEqualLoudness;	// -s
 	bool	linearityCorrection = true;	// -l で false
+	// 変換範囲 (秒)。出力サンプリングレートでの時間で指定する
+	// (-n の場合は入力サンプルを出力レートで再生したときの時間になる)
+	double	startSeconds = 0;			// -b
+	double	endSeconds = -1;			// -t (負の値でファイルの最後まで)
 };
 
 // 読み込んだオーディオファイル(チャンネルインターリーブ, -1.0..1.0に正規化済み)
@@ -80,7 +84,14 @@ std::vector<double> mixToMono(const AudioData &audio, double gain);
 // 窓付きsincによるサンプリングレート変換
 std::vector<double> resample(const std::vector<double> &src, double srcRate, double dstRate);
 
-// 入力ファイルと同じ手順でサンプリングレート変換までを行う
+// 範囲指定を除き、モノラル化とサンプリングレート変換を行う
+std::vector<double> prepareFullInput(const AudioData &audio, const Params &params);
+
+// 変換範囲をサンプル位置 [first, last) に変換する (サンプリングレートは出力レート)
+void trimRange(size_t totalFrames, const Params &params, size_t &first, size_t &last);
+std::vector<double> trimInput(const std::vector<double> &fullInput, const Params &params);
+
+// prepareFullInput の後、変換範囲を切り出す
 std::vector<double> prepareInput(const AudioData &audio, const Params &params);
 
 // 出力サンプリングレートに変換済みの波形をDPCMに変換する

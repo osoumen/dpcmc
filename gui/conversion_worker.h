@@ -19,8 +19,11 @@ struct PreviewResult {
 	uint64_t			sourceId = 0;
 	dpcmc::Params		params;
 	dpcmc::ConvertResult convert;
+	// 変換範囲の開始位置 (秒)。変換結果の波形はこの位置から表示する
+	double				offsetSeconds = 0;
 	// 表示用にDAC出力値(0..1)へ変換した波形
-	std::vector<double>	inputDisplay;		// 入力波形 (中心値を基準に配置)
+	std::vector<double>	fullInputDisplay;	// 範囲指定前の入力波形全体 (中心値を基準に配置)
+	std::vector<double>	inputDisplay;		// 変換範囲の入力波形
 	std::vector<double>	targetDisplay;		// 中心位置補正後の目標波形
 	std::vector<double>	outputDisplay;		// 変換後の波形
 	double				computeSeconds = 0;
