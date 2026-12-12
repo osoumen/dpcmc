@@ -1,4 +1,4 @@
-//
+﻿//
 //  dpcm_core.h
 //  dpcmc
 //
